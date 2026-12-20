@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt Cache Planner</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: #0b0e14; color: #e6e9f0; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 28px 20px 40px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .sub { color: #9aa4b5; margin: 0 0 22px; font-size: 15px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #121722; border: 1px solid #232b3d; border-radius: 14px; padding: 18px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
+             color: #8b96ab; margin: 0 0 14px; }
+  label { display: block; font-size: 13px; color: #b7c0d1; margin: 12px 0 5px; }
+  label:first-of-type { margin-top: 0; }
+  input { width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid #2a3349;
+          background: #0b0e14; color: #e6e9f0; font-size: 15px; }
+  input:focus { outline: 2px solid #d4a017; outline-offset: 1px; border-color: transparent; }
+  .hint { font-size: 12px; color: #7d879c; margin-top: 4px; }
+  .row { display: flex; justify-content: space-between; padding: 8px 0;
+         border-bottom: 1px solid #1c2333; font-size: 15px; }
+  .row:last-child { border-bottom: none; }
+  .row span:first-child { color: #9aa4b5; }
+  .row b { font-variant-numeric: tabular-nums; }
+  .save b { color: #4ade80; }
+  .lose b { color: #f87171; }
+  .verdict { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 15px;
+             background: #17251b; border: 1px solid #245132; color: #bbf7d0; }
+  .verdict.bad { background: #2a1717; border-color: #5b2626; color: #fecaca; }
+  .bar { height: 14px; border-radius: 7px; overflow: hidden; display: flex; margin: 6px 0 4px;
+         background: #1c2333; }
+  .bar .cached { background: #d4a017; }
+  .bar .volatile { background: #3b4a6b; }
+  .legend { font-size: 12px; color: #8b96ab; display: flex; gap: 16px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; }
+  ul { margin: 0; padding-left: 18px; color: #c3cbdb; font-size: 14px; line-height: 1.55; }
+  li { margin: 7px 0; }
+  .full { grid-column: 1 / -1; }
+  footer { color: #69738a; font-size: 12.5px; margin-top: 20px; line-height: 1.6; }
+  a { color: #d4a017; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Prompt Cache Planner</h1>
+  <p class="sub">Prompt caching reuses the processed prefix of your prompt. Whether it pays
+  depends on how much of the prompt is stable, how often you call, and your provider's
+  read and write prices. Put your numbers in. Nothing leaves this page.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Prompt shape (tokens)</h2>
+      <label for="system">System instructions</label>
+      <input id="system" type="number" min="0" value="4000">
+      <label for="tools">Tool definitions</label>
+      <input id="tools" type="number" min="0" value="2000">
+      <label for="history">Stable history resent each call</label>
+      <input id="history" type="number" min="0" value="0">
+      <label for="user">Per-call content (changes every request)</label>
+      <input id="user" type="number" min="0" value="500">
+      <div class="bar" aria-hidden="true"><div class="cached" id="barCached"></div><div class="volatile" id="barVolatile"></div></div>
+      <div class="legend">
+        <span><span class="dot" style="background:#d4a017"></span>stable prefix</span>
+        <span><span class="dot" style="background:#3b4a6b"></span>per-call</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Volume and prices (per 1M tokens)</h2>
+      <label for="calls">Calls per day</label>
+      <input id="calls" type="number" min="0" value="1000">
+      <label for="inputPrice">Plain input price</label>
+      <input id="inputPrice" type="number" min="0" step="0.01" value="3">
+      <label for="readPrice">Cache read (hit) price</label>
+      <input id="readPrice" type="number" min="0" step="0.01" value="0.3">
+      <label for="writePrice">Cache write price</label>
+      <input id="writePrice" type="number" min="0" step="0.01" value="3.75">
+      <div class="hint">Leave the write price equal to the input price if your provider charges no write premium.</div>
+      <label for="hitRate">Assumed hit rate (%)</label>
+      <input id="hitRate" type="number" min="0" max="100" value="90">
+      <label for="writes">Cache writes per day</label>
+      <input id="writes" type="number" min="0" value="1">
+      <div class="hint">One write plus one per TTL expiry you expect between calls.</div>
+    </div>
+
+    <div class="card full">
+      <h2>Result</h2>
+      <div class="row"><span>Uncached cost / day</span><b id="uncached"></b></div>
+      <div class="row"><span>Cached cost / day</span><b id="cached"></b></div>
+      <div class="row" id="savingsRow"><span>Savings / day</span><b id="savings"></b></div>
+      <div class="row"><span>Savings over 30 days</span><b id="savings30"></b></div>
+      <div class="row"><span>Break-even</span><b id="breakeven"></b></div>
+      <div class="verdict" id="verdict"></div>
+    </div>
+
+    <div class="card full">
+      <h2>Restructure checklist</h2>
+      <ul id="checklist"></ul>
+    </div>
+  </div>
+
+  <footer>Same math as the CLI in this repo. Prices are yours to enter because providers
+  change them per model. Verify real hits in the usage fields of each response:
+  Anthropic reports <code>cache_read_input_tokens</code>, OpenAI reports
+  <code>cached_tokens</code>.</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const num = id => Math.max(0, parseFloat($(id).value) || 0);
+const money = v => v.toLocaleString(undefined, {minimumFractionDigits: 4, maximumFractionDigits: 4});
+
+function compute() {
+  const cacheable = num('system') + num('tools') + num('history');
+  const volatileTokens = num('user');
+  const total = cacheable + volatileTokens;
+  const calls = num('calls');
+  const input = num('inputPrice'), read = num('readPrice'), write = num('writePrice');
+  const hitRate = Math.min(100, num('hitRate')) / 100;
+  const writes = Math.min(num('writes'), calls);
+  const hits = Math.min(hitRate * calls, Math.max(0, calls - writes));
+  const misses = Math.max(0, calls - hits - writes);
+
+  const uncached = calls * total * input / 1e6;
+  const cached = (writes * cacheable * write + hits * cacheable * read +
+                  misses * cacheable * input + calls * volatileTokens * input) / 1e6;
+  const savings = uncached - cached;
+  const pct = uncached ? 100 * savings / uncached : 0;
+
+  $('uncached').textContent = money(uncached);
+  $('cached').textContent = money(cached);
+  $('savings').textContent = money(savings) + ' (' + pct.toFixed(1) + '%)';
+  $('savings30').textContent = money(savings * 30);
+  $('savingsRow').className = 'row ' + (savings >= 0 ? 'save' : 'lose');
+
+  const savingPerHit = cacheable * (input - read) / 1e6;
+  const writePremium = writes * cacheable * (write - input) / 1e6;
+  let be;
+  if (cacheable === 0) be = 'no stable prefix to cache';
+  else if (savingPerHit <= 0) be = 'never at these prices';
+  else if (writePremium <= 0) be = 'immediate, no write premium';
+  else be = Math.ceil(writePremium / savingPerHit) + ' hit call(s) to offset writes';
+  $('breakeven').textContent = be;
+
+  const verdict = $('verdict');
+  if (savings > 0) {
+    verdict.className = 'verdict';
+    verdict.textContent = 'Caching pays at this volume and hit rate. Restructure the prompt static-first and log the usage fields to prove the hits are real.';
+  } else {
+    verdict.className = 'verdict bad';
+    verdict.textContent = 'Caching does not pay with these numbers. Raise the stable share, call more often inside the cache lifetime, or skip the write premium.';
+  }
+
+  const share = total ? 100 * cacheable / total : 0;
+  $('barCached').style.width = share + '%';
+  $('barVolatile').style.width = (100 - share) + '%';
+
+  const items = [];
+  if (cacheable === 0) items.push('Nothing is in the stable prefix yet. Move instructions, tool definitions and reference material ahead of the per-call content.');
+  if (cacheable > 0 && cacheable < 1024) items.push('Stable prefix is under 1024 tokens. OpenAI only caches prompts of 1024 tokens or more and Anthropic has a model-dependent minimum. Below the minimum nothing caches and no error is returned.');
+  if (total && volatileTokens / total > 0.5) items.push('More than half the prompt changes every call. Look for repeated context inside the per-call part and hoist it into the prefix.');
+  items.push('Order static first: tool definitions, system instructions and examples, history, then the new user turn last.');
+  items.push('Keep the prefix byte-identical. Timestamps, request ids and reordered tools near the front invalidate everything after them.');
+  items.push('Append to history, never rewrite it. Editing an early turn breaks the prefix for every later token.');
+  if (write > input) items.push('Writes carry a premium here, so a prefix written and never re-read costs more than no caching. Match the TTL to your call cadence.');
+  if (calls < 24) items.push('Call volume is low. If calls land further apart than the cache lifetime, most calls pay a write and few collect a read.');
+  items.push('Verify with usage fields per request, not with how fast it felt.');
+  $('checklist').innerHTML = items.map(i => '<li>' + i + '</li>').join('');
+}
+
+document.querySelectorAll('input').forEach(el => el.addEventListener('input', compute));
+compute();
+</script>
+</body>
+</html>
